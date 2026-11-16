@@ -28,7 +28,7 @@ cd "$(dirname "$0")/.."
 
 # Must track the `worker` major in Cargo.toml, and the pin in
 # package.json's deploy script.
-REQUIRED_MAJOR_MINOR='0.8'
+REQUIRED_MAJOR_MINOR='0.9'
 CARGO_VERSION_REQ="^${REQUIRED_MAJOR_MINOR}"
 
 have_new_enough() {

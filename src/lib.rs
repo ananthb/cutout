@@ -408,7 +408,7 @@ async fn queue(batch: MessageBatch<types::RetryMsg>, env: Env, _ctx: Context) ->
 /// Cron trigger (`0 * * * *`): the hourly tick decides which digest
 /// destinations are due and sends one summary email for each.
 ///
-/// Returns `()`, not `Result`, because worker 0.8's `#[event(scheduled)]`
+/// Returns `()`, not `Result`, because worker 0.9's `#[event(scheduled)]`
 /// glue discards the handler's return value; returning `Result` trips
 /// `unused_must_use` under `-D warnings`. Log instead.
 #[event(scheduled)]
