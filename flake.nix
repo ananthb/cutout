@@ -20,7 +20,7 @@
       let
         overlays = [ (import rust-overlay) ];
         pkgs = import nixpkgs { inherit system overlays; };
-        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+        rustToolchain = pkgs.rust-bin.stable.latest.minimal.override {
           extensions = [ "clippy" "rustfmt" ];
           targets = [ "wasm32-unknown-unknown" ];
         };
@@ -31,9 +31,12 @@
           filter = path: type:
             (craneLib.filterCargoSources path type)
             || (builtins.match ".*assets/.*" path != null)
-            # build.rs hashes the frontend bundle and stylesheets, so the
-            # crane builds need public/ (including the built app.js) present.
-            # Run `npm run build:frontend` first, as the deploy path does.
+            # build.rs hashes the frontend stylesheets and public/boot.js.
+            # public/app.js is gitignored (so Nix never copies it into the
+            # flake store path) and Elm cannot compile offline inside a
+            # derivation; the crane checks stub an empty public/app.js in
+            # preBuild so build.rs succeeds without weakening its check
+            # outside Nix.
             || (builtins.match ".*public/.*" path != null);
         };
 
@@ -43,6 +46,13 @@
         };
 
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+
+        crateCheckArgs = commonArgs // {
+          inherit cargoArtifacts;
+          preBuild = ''
+            touch public/app.js
+          '';
+        };
 
         pre-commit-check = git-hooks.lib.${system}.run {
           src = ./.;
@@ -68,12 +78,9 @@
         checks = {
           inherit pre-commit-check;
 
-          tests = craneLib.cargoTest (commonArgs // {
-            inherit cargoArtifacts;
-          });
+          tests = craneLib.cargoTest crateCheckArgs;
 
-          clippy = craneLib.cargoClippy (commonArgs // {
-            inherit cargoArtifacts;
+          clippy = craneLib.cargoClippy (crateCheckArgs // {
             cargoClippyExtraArgs = "--all-targets -- -D warnings";
           });
 
@@ -111,6 +118,12 @@
           ];
           shellHook = ''
             ${pre-commit-check.shellHook}
+            # Share build artifacts across git worktrees of this crate instead
+            # of accumulating a multi-GB ./target per worktree. CI caches
+            # ./target explicitly, so leave CARGO_TARGET_DIR unset when CI is set.
+            if [ -z "''${CI:-}" ]; then
+              export CARGO_TARGET_DIR="''${XDG_CACHE_HOME:-$HOME/.cache}/cargo-target/cutout"
+            fi
             echo "Cutout dev environment"
             echo "  npm run build:frontend - Compile the Elm app to public/app.js"
             echo "  wrangler dev           - Start local dev server"
