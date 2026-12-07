@@ -97,5 +97,5 @@ jobs:
       # `scripts/build-worker.sh` also builds the Elm frontend first, mirroring
       # the deploy path exactly.
       - run: npm ci
-      - run: cargo install -q worker-build --version ^0.8
+      - run: cargo install -q worker-build --version ^0.9
       - run: ./scripts/build-worker.sh
