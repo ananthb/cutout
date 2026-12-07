@@ -515,13 +515,18 @@ pub fn structured_from_native(
 pub async fn execute_pending_actions(
     env: &Env,
     actions: &[PendingAction],
+    attachments: std::result::Result<&[mime::EmailAttachment], &str>,
 ) -> (Vec<PendingAction>, Vec<String>) {
     let mut still_failing = Vec::new();
     let mut errors = Vec::new();
     for action in actions {
         match action {
             PendingAction::SendEmail(out) => {
-                if let Err(e) = send::send_outbound(env, out).await {
+                let result = match attachments {
+                    Ok(files) => send::send_with_attachments(env, out, files).await,
+                    Err(reason) => Err(Error::from(reason.to_string())),
+                };
+                if let Err(e) = result {
                     errors.push(format!("send_email to {}: {}", out.to, e));
                     still_failing.push(action.clone());
                 }

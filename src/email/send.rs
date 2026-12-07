@@ -1,7 +1,7 @@
 //! Send outbound emails via the Cloudflare Email Service `EMAIL` binding.
 //!
 //! Uses the structured-message API: `{ from, to, subject, text, html, replyTo,
-//! headers }`. Email Service rejects plain objects with `raw` bytes (it
+//! headers, attachments }`. Email Service rejects plain objects with `raw` bytes (it
 //! interprets them as malformed structured messages), and the legacy
 //! `EmailMessage` class from `cloudflare:email` requires bundler externals
 //! that worker-build doesn't provide. Structured fields side-step both.
@@ -10,6 +10,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use worker::*;
 
+use super::mime::EmailAttachment;
 use crate::types::OutboundEmail;
 
 #[wasm_bindgen]
@@ -22,6 +23,14 @@ extern "C" {
 
 /// Send a single outbound email through the EMAIL binding.
 pub async fn send_outbound(env: &Env, outbound: &OutboundEmail) -> Result<()> {
+    send_with_attachments(env, outbound, &[]).await
+}
+
+pub async fn send_with_attachments(
+    env: &Env,
+    outbound: &OutboundEmail,
+    attachments: &[EmailAttachment],
+) -> Result<()> {
     let env_js: JsValue = env.clone().into();
     let binding = js_sys::Reflect::get(&env_js, &"EMAIL".into())
         .map_err(|_| Error::from("Missing EMAIL binding"))?;
@@ -55,6 +64,30 @@ pub async fn send_outbound(env: &Env, outbound: &OutboundEmail) -> Result<()> {
         }
         js_sys::Reflect::set(&obj, &"headers".into(), &headers.into())
             .map_err(|_| Error::from("set headers"))?;
+    }
+
+    if !attachments.is_empty() {
+        let files = js_sys::Array::new();
+        for attachment in attachments {
+            let file = js_sys::Object::new();
+            set_str(&file, "filename", &attachment.filename)?;
+            set_str(&file, "type", &attachment.mime_type)?;
+            let disposition = if attachment.inline {
+                "inline"
+            } else {
+                "attachment"
+            };
+            set_str(&file, "disposition", disposition)?;
+            if let Some(content_id) = &attachment.content_id {
+                set_str(&file, "contentId", content_id)?;
+            }
+            let content = js_sys::Uint8Array::from(attachment.content.as_slice());
+            js_sys::Reflect::set(&file, &"content".into(), &content)
+                .map_err(|_| Error::from("set attachment content"))?;
+            files.push(&file);
+        }
+        js_sys::Reflect::set(&obj, &"attachments".into(), &files)
+            .map_err(|_| Error::from("set attachments"))?;
     }
 
     let promise = send_email.send(&obj.into());
