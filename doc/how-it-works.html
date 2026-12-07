@@ -54,11 +54,11 @@
 <div class="card-grid">
   <div class="card">
     <h4>Proxy (default)</h4>
-    <p>Sends via Cloudflare Email Service (<code>send_email</code>). Sets <code>From</code> to your alias (with the original sender in the display name) and <code>Reply-To</code> to the <code>reply+&lt;uuid&gt;</code> reverse alias so replies route back through Cutout. Drops attachments and signed MIME.</p>
+    <p>Sends via Cloudflare Email Service (<code>send_email</code>). Sets <code>From</code> to your alias (with the original sender in the display name) and <code>Reply-To</code> to the <code>reply+&lt;uuid&gt;</code> reverse alias so replies route back through Cutout. Copies attachments into the outgoing message. Rebuilding the message can invalidate MIME signatures.</p>
   </div>
   <div class="card">
     <h4>Direct (opt-in)</h4>
-    <p>Calls <code>EmailMessage.forward()</code>. Passes raw bytes through untouched (attachments, PGP, original <code>From</code>/<code>Reply-To</code>), so replying goes straight to the sender from your real address. Requires the destination to be verified under <strong>Email Routing &rsaquo; Destination Addresses</strong> (unverified addresses fall back to Proxy mode).</p>
+    <p>Calls <code>EmailMessage.forward()</code>. Passes raw bytes through untouched (attachments, PGP, original <code>From</code>/<code>Reply-To</code>), so replying goes straight to the sender from your real address. Requires the destination to be verified under <strong>Email Routing &rsaquo; Destination Addresses</strong> (if native forwarding fails, Cutout rebuilds the email with its attachments and sends it from the alias).</p>
   </div>
 </div>
 

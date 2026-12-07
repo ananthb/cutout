@@ -7,9 +7,9 @@
 use worker::*;
 
 use crate::db;
-use crate::email::handler;
+use crate::email::{handler, mime};
 use crate::r2;
-use crate::types::RetryMsg;
+use crate::types::{PendingAction, RetryMsg};
 
 /// Backoff sequence indexed by current `attempts`. After 8 attempts the
 /// platform moves the message to `cutout-retries-dlq`.
@@ -42,8 +42,27 @@ pub async fn handle(batch: MessageBatch<RetryMsg>, env: Env) -> Result<()> {
             }
         };
 
-        let (still_failing, errors) =
-            handler::execute_pending_actions(&env, &pending.pending_actions).await;
+        // Read files from the original in R2, keeping their bytes out of D1.
+        let attachments = if pending
+            .pending_actions
+            .iter()
+            .any(|action| matches!(action, PendingAction::SendEmail(_)))
+        {
+            match r2::get(&env, &pending.r2_key).await {
+                Ok(Some(raw)) => Ok(mime::parse_attachments(&raw)),
+                Ok(None) => Err("original message missing from R2".to_string()),
+                Err(error) => Err(format!("could not read original message: {error}")),
+            }
+        } else {
+            Ok(Vec::new())
+        };
+
+        let (still_failing, errors) = handler::execute_pending_actions(
+            &env,
+            &pending.pending_actions,
+            attachments.as_deref().map_err(String::as_str),
+        )
+        .await;
 
         if still_failing.is_empty() {
             // All destinations succeeded on retry. Delete the row + R2 object.

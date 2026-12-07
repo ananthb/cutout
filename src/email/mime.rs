@@ -32,6 +32,39 @@ pub fn parse_email(raw: &[u8]) -> Option<ParsedEmail> {
     })
 }
 
+pub struct EmailAttachment {
+    pub filename: String,
+    pub mime_type: String,
+    pub content: Vec<u8>,
+    pub content_id: Option<String>,
+    pub inline: bool,
+}
+
+pub fn parse_attachments(raw: &[u8]) -> Vec<EmailAttachment> {
+    let Some(message) = MessageParser::default().parse(raw) else {
+        return Vec::new();
+    };
+
+    message
+        .attachments()
+        .enumerate()
+        .map(|(index, part)| EmailAttachment {
+            filename: part
+                .attachment_name()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("attachment-{}", index + 1)),
+            mime_type: part
+                .content_type()
+                .and_then(|ct| ct.subtype().map(|sub| format!("{}/{sub}", ct.ctype())))
+                .unwrap_or_else(|| "application/octet-stream".into()),
+            content: part.decoded().into_owned(),
+            content_id: part.content_id().map(str::to_owned),
+            inline: part.is_inline(),
+        })
+        .collect()
+}
+
 /// Cap on a single `cid:` part that will be inlined as a `data:` URI. Base64
 /// inflates by ~33%, so this bounds the size of the HTML we build (and later
 /// sanitize and ship to the browser) — an oversized inline image falls back to
@@ -159,6 +192,30 @@ mod tests {
         \r\n\
         iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX///+nxBvIAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=\r\n\
         --REL--\r\n";
+
+    #[test]
+    fn parses_downloadable_and_inline_attachments() {
+        let raw = b"MIME-Version: 1.0\r\n\
+            Content-Type: multipart/mixed; boundary=mixed\r\n\r\n\
+            --mixed\r\nContent-Type: text/plain\r\n\r\nMessage body\r\n\
+            --mixed\r\nContent-Type: application/pdf\r\n\
+            Content-Disposition: attachment; filename=receipt.pdf\r\n\
+            Content-Transfer-Encoding: base64\r\n\r\nAAH/\r\n\
+            --mixed--\r\n";
+        let files = parse_attachments(raw);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].filename, "receipt.pdf");
+        assert_eq!(files[0].mime_type, "application/pdf");
+        assert_eq!(files[0].content, [0, 1, 255]);
+        assert!(!files[0].inline);
+
+        let files = parse_attachments(HTML_WITH_CID);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].mime_type, "image/png");
+        assert_eq!(files[0].content_id.as_deref(), Some("logo123"));
+        assert!(files[0].inline);
+        assert!(parse_attachments(MULTIPART_EMAIL).is_empty());
+    }
 
     #[test]
     fn inlines_cid_image_to_data_uri() {

@@ -135,6 +135,7 @@ pub async fn email(
 
     match outcome.result {
         types::EmailResult::Dispatch(dispatch) => {
+            let mut attachments = None;
             // Native EmailMessage.forward() — synchronously, only available
             // here. Direct-mode destinations use it so the original From and
             // Reply-To survive.
@@ -157,7 +158,15 @@ pub async fn email(
                         let parsed = email::mime::parse_email(&raw_bytes);
                         let structured =
                             email::handler::structured_from_native(parsed.as_ref(), instr);
-                        match email::send::send_outbound(&worker_env, &structured).await {
+                        let attachments = attachments
+                            .get_or_insert_with(|| email::mime::parse_attachments(&raw_bytes));
+                        match email::send::send_with_attachments(
+                            &worker_env,
+                            &structured,
+                            attachments,
+                        )
+                        .await
+                        {
                             Ok(()) => push_unique(&mut succeeded_channels, "email"),
                             Err(e2) => {
                                 errors.push(format!(
@@ -172,7 +181,9 @@ pub async fn email(
             }
 
             for outbound in &dispatch.send_emails {
-                match email::send::send_outbound(&worker_env, outbound).await {
+                let attachments =
+                    attachments.get_or_insert_with(|| email::mime::parse_attachments(&raw_bytes));
+                match email::send::send_with_attachments(&worker_env, outbound, attachments).await {
                     Ok(()) => push_unique(&mut succeeded_channels, "email"),
                     Err(e) => {
                         errors.push(format!("send_email to {}: {e}", outbound.to));
