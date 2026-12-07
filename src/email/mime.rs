@@ -1,5 +1,5 @@
 use base64::Engine;
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::{MessageParser, PartKind};
 
 /// Parsed representation of an inbound email: only the fields we need to
 /// reconstruct an outbound message via Cloudflare Email Service.
@@ -16,23 +16,17 @@ pub struct ParsedEmail {
 /// Parse raw MIME bytes into a structured email.
 pub fn parse_email(raw: &[u8]) -> Option<ParsedEmail> {
     let message = MessageParser::default().parse(raw)?;
+    let from = message.from().and_then(|list| list.first());
 
     Some(ParsedEmail {
-        from_name: message
-            .from()
-            .and_then(|h| h.as_list())
-            .and_then(|list| list.first())
-            .and_then(|a| a.name.as_ref())
-            .map(|s| s.to_string()),
-        from_address: message
-            .from()
-            .and_then(|h| h.as_list())
-            .and_then(|list| list.first())
-            .and_then(|a| a.address.as_ref())
-            .map(|s| s.to_string()),
+        from_name: from.and_then(|a| a.name()).map(|s| s.to_string()),
+        from_address: from.and_then(|a| a.address()).map(|s| s.to_string()),
         subject: message.subject().unwrap_or("").to_string(),
         message_id: message.message_id().map(|s| s.to_string()),
-        references: message.references().as_text().map(|s| s.to_string()),
+        references: message
+            .references()
+            .and_then(|list| list.last())
+            .map(|s| s.to_string()),
         text_body: message.body_text(0).map(|s| s.to_string()),
         html_body: message.body_html(0).map(|s| s.to_string()),
     })
@@ -50,16 +44,16 @@ const MAX_INLINE_PART_BYTES: usize = 1024 * 1024;
 /// caller using `text_body`).
 pub fn inlined_html(raw: &[u8]) -> Option<String> {
     let message = MessageParser::default().parse(raw)?;
-    let html_part = message.html_part(0)?;
-    if !html_part.is_text_html() {
+    let html_part = message.html_body().next()?;
+    if !matches!(html_part.kind(), PartKind::Html) {
         return None;
     }
-    let mut html = match std::str::from_utf8(html_part.contents()) {
-        Ok(s) => s.to_string(),
-        Err(_) => return None,
-    };
+    let mut html = html_part.text()?.into_owned();
 
-    for part in &message.parts {
+    for part in message.root().parts() {
+        if part.is_multipart() {
+            continue;
+        }
         let cid = match part.content_id() {
             Some(c) => c.trim_matches(['<', '>', ' ']).to_string(),
             None => continue,
@@ -67,7 +61,7 @@ pub fn inlined_html(raw: &[u8]) -> Option<String> {
         if cid.is_empty() {
             continue;
         }
-        let bytes = part.contents();
+        let bytes = part.decoded();
         if bytes.is_empty() || bytes.len() > MAX_INLINE_PART_BYTES {
             continue;
         }
@@ -78,7 +72,7 @@ pub fn inlined_html(raw: &[u8]) -> Option<String> {
                 None => ct.ctype().to_string(),
             })
             .unwrap_or_else(|| "application/octet-stream".to_string());
-        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes.as_ref());
         let data_uri = format!("data:{mime_type};base64,{b64}");
 
         for prefix in ["cid:", "CID:", "Cid:"] {
@@ -126,6 +120,8 @@ mod tests {
     #[test]
     fn parse_simple_email() {
         let parsed = parse_email(SIMPLE_EMAIL).expect("should parse");
+        assert_eq!(parsed.from_name.as_deref(), Some("Alice"));
+        assert_eq!(parsed.from_address.as_deref(), Some("alice@example.org"));
         assert_eq!(parsed.subject, "Hello from Alice");
         assert_eq!(
             parsed.message_id.as_deref(),
